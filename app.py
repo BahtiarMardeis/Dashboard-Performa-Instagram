@@ -239,31 +239,33 @@ def delete_dynamic_column(wb, name):
 
 
 def get_images_from_sheet(ws):
-    """Ambil gambar yang tertanam pada kolom Konten (F) berdasarkan baris Excel.
+    """Ambil gambar kolom Konten tanpa membuat referensi gambar workbook tertutup.
 
-    Jika ada lebih dari satu gambar pada baris yang sama, gunakan gambar
-    dengan resolusi terbesar agar thumbnail yang tampil tetap jelas.
+    openpyxl dapat menutup stream internal ketika Image._data() dipanggil.
+    Karena workbook yang sama nantinya disimpan kembali, stream gambar
+    dipasang ulang sebagai BytesIO setelah bytes gambar berhasil dibaca.
     """
     images = {}
     image_sizes = {}
 
     for img in getattr(ws, "_images", []):
         try:
-            anchor = img.anchor
-            marker = getattr(anchor, "_from", None)
+            marker = getattr(img.anchor, "_from", None)
             if marker is None:
                 continue
 
             excel_row = marker.row + 1
             excel_col = marker.col + 1
-
-            # Kolom F adalah kolom Konten pada template FM-MKT-510.
             if excel_col != 6 or excel_row < DATA_START_ROW:
                 continue
 
+            # Ambil bytes asli. openpyxl bisa menutup stream ref saat proses ini.
             raw = img._data()
             if not raw:
                 continue
+
+            # Pulihkan stream agar wb.save() tetap dapat menyimpan gambar.
+            img.ref = io.BytesIO(raw)
 
             fmt = (getattr(img, "format", None) or "png").lower()
             if fmt == "jpg":
@@ -272,7 +274,6 @@ def get_images_from_sheet(ws):
                 fmt = "png"
 
             area = int(getattr(img, "width", 0)) * int(getattr(img, "height", 0))
-            # Pilih gambar terbesar bila beberapa gambar tertambat pada baris sama.
             if excel_row not in images or area > image_sizes.get(excel_row, -1):
                 images[excel_row] = (
                     f"data:image/{fmt};base64,"
@@ -280,6 +281,7 @@ def get_images_from_sheet(ws):
                 )
                 image_sizes[excel_row] = area
         except Exception:
+            # Gambar yang tidak dapat dibaca dilewati tanpa menghentikan dashboard.
             continue
 
     return images
@@ -560,30 +562,81 @@ elif menu == "Daftar Konten Instagram":
     st.title(f"Daftar Konten Instagram ({SHEET})")
     st.caption("Lihat seluruh postingan dalam bentuk kartu bergambar. Pilih bulan melalui pengaturan data di sidebar.")
 
-    # Filter khusus halaman daftar konten.
-    filter_cols = st.columns([1, 1, 2])
-    with filter_cols[0]:
-        tipe_tersedia = sorted([x for x in df["Tipe_Konten"].dropna().astype(str).unique() if x.strip()])
-        tipe_filter = st.multiselect(
-            "Tipe Konten",
-            tipe_tersedia,
-            default=tipe_tersedia,
-            key="filter_kartu_tipe"
-        )
-    with filter_cols[1]:
-        urutan = st.selectbox(
-            "Urutkan",
-            ["Tanggal terbaru", "Tanggal terlama", "Jangkauan tertinggi", "Interaksi tertinggi"],
-            key="urutan_kartu"
-        )
-    with filter_cols[2]:
-        kata_kunci = st.text_input(
-            "Cari judul konten",
-            placeholder="Ketik judul konten...",
-            key="cari_kartu"
-        )
+    # Rapikan nilai tipe konten agar "Selling " dan "Selling" dihitung sebagai tipe yang sama.
+    df_kartu = df.copy()
+    df_kartu["_Tipe_Normal"] = df_kartu["Tipe_Konten"].fillna("").astype(str).str.strip()
+    tipe_tersedia = sorted([x for x in df_kartu["_Tipe_Normal"].unique() if x])
 
-    daftar = df[df["Tipe_Konten"].astype(str).isin(tipe_filter)].copy()
+    warna_tipe = {
+        "Selling": "#E76F91",
+        "Promotion": "#E76F51",
+        "Greeting": "#457B9D",
+        "Moment": "#2A9D8F",
+        "FUN CONTENT": "#E9A23B",
+    }
+
+    st.markdown("### Ringkasan Tipe Konten")
+    st.caption("Pilih jenis konten yang ingin ditampilkan. Jumlah di bawah menunjukkan banyaknya posting pada bulan terpilih.")
+
+    # Kartu ringkasan tipe konten dengan jarak dan ukuran yang seragam.
+    if tipe_tersedia:
+        type_cols = st.columns(min(5, len(tipe_tersedia)), gap="medium")
+        for idx, tipe_item in enumerate(tipe_tersedia):
+            with type_cols[idx % len(type_cols)]:
+                jumlah_tipe = int((df_kartu["_Tipe_Normal"] == tipe_item).sum())
+                warna = warna_tipe.get(tipe_item, "#64748B")
+                st.markdown(
+                    f"""
+                    <div style="
+                        border: 1px solid rgba(128,128,128,.28);
+                        border-top: 4px solid {warna};
+                        border-radius: 12px;
+                        padding: 13px 14px 12px 14px;
+                        min-height: 94px;
+                        background: rgba(128,128,128,.055);
+                    ">
+                        <div style="font-size: 12px; color: var(--text-color); opacity: .78;
+                                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                            {tipe_item}
+                        </div>
+                        <div style="font-size: 27px; font-weight: 700; line-height: 1.25;
+                                    color: var(--text-color); margin-top: 7px;">
+                            {jumlah_tipe}
+                        </div>
+                        <div style="font-size: 11px; opacity: .65; color: var(--text-color);">
+                            posting
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+
+    st.markdown("#### Filter dan pencarian")
+    with st.container(border=True):
+        filter_cols = st.columns([1.35, 1, 1.8], gap="medium")
+        with filter_cols[0]:
+            tipe_filter = st.multiselect(
+                "Tampilkan tipe konten",
+                options=tipe_tersedia,
+                default=tipe_tersedia,
+                key="filter_kartu_tipe",
+                placeholder="Pilih tipe konten"
+            )
+        with filter_cols[1]:
+            urutan = st.selectbox(
+                "Urutkan berdasarkan",
+                ["Tanggal terbaru", "Tanggal terlama", "Jangkauan tertinggi", "Interaksi tertinggi"],
+                key="urutan_kartu"
+            )
+        with filter_cols[2]:
+            kata_kunci = st.text_input(
+                "Cari judul konten",
+                placeholder="Contoh: promo kamar, greeting...",
+                key="cari_kartu"
+            )
+
+    daftar = df_kartu[df_kartu["_Tipe_Normal"].isin(tipe_filter)].copy()
+    daftar.drop(columns=["_Tipe_Normal"], inplace=True)
     if kata_kunci.strip():
         daftar = daftar[
             daftar["Judul"].astype(str).str.contains(kata_kunci.strip(), case=False, na=False)
