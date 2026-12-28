@@ -544,7 +544,7 @@ if menu == "Dashboard":
     c1.metric("Total Posting", len(data))
     c2.metric("Total Jangkauan", f"{int(data['Jangkauan'].sum()):,}".replace(",", "."))
     c3.metric("Total Interaksi", f"{int(data['Interaksi'].sum()):,}".replace(",", "."))
-    warna = {"Selling": "#FF99A8", "Promotion": "#FF1A1A", "Greeting": "#0066CC", "Moment": "#80C4FF", "FUN CONTENT": "#F4B942"}
+    warna = {"Selling": "#FF99A8", "Promotion": "#FF1A1A", "Greeting": "#0066CC", "Moment": "#80C4FF"}
     left, right = st.columns(2)
     with left:
         st.subheader("Jangkauan Berdasarkan Tipe Konten")
@@ -572,7 +572,6 @@ elif menu == "Daftar Konten Instagram":
         "Promotion": "#E76F51",
         "Greeting": "#457B9D",
         "Moment": "#2A9D8F",
-        "FUN CONTENT": "#E9A23B",
     }
 
     st.markdown("### Ringkasan Tipe Konten")
