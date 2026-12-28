@@ -239,20 +239,49 @@ def delete_dynamic_column(wb, name):
 
 
 def get_images_from_sheet(ws):
+    """Ambil gambar yang tertanam pada kolom Konten (F) berdasarkan baris Excel.
+
+    Jika ada lebih dari satu gambar pada baris yang sama, gunakan gambar
+    dengan resolusi terbesar agar thumbnail yang tampil tetap jelas.
+    """
     images = {}
+    image_sizes = {}
+
     for img in getattr(ws, "_images", []):
         try:
             anchor = img.anchor
-            row = anchor._from.row + 1
-            col = anchor._from.col + 1
-            if col == 6:
-                raw = img._data()
-                fmt = (getattr(img, "format", None) or "png").lower()
-                if fmt == "jpg":
-                    fmt = "jpeg"
-                images[row] = f"data:image/{fmt};base64," + base64.b64encode(raw).decode("utf-8")
+            marker = getattr(anchor, "_from", None)
+            if marker is None:
+                continue
+
+            excel_row = marker.row + 1
+            excel_col = marker.col + 1
+
+            # Kolom F adalah kolom Konten pada template FM-MKT-510.
+            if excel_col != 6 or excel_row < DATA_START_ROW:
+                continue
+
+            raw = img._data()
+            if not raw:
+                continue
+
+            fmt = (getattr(img, "format", None) or "png").lower()
+            if fmt == "jpg":
+                fmt = "jpeg"
+            if fmt not in ("png", "jpeg", "gif", "webp"):
+                fmt = "png"
+
+            area = int(getattr(img, "width", 0)) * int(getattr(img, "height", 0))
+            # Pilih gambar terbesar bila beberapa gambar tertambat pada baris sama.
+            if excel_row not in images or area > image_sizes.get(excel_row, -1):
+                images[excel_row] = (
+                    f"data:image/{fmt};base64,"
+                    + base64.b64encode(raw).decode("utf-8")
+                )
+                image_sizes[excel_row] = area
         except Exception:
             continue
+
     return images
 
 
@@ -572,6 +601,11 @@ elif menu == "Daftar Konten Instagram":
         daftar = daftar.sort_values("Interaksi", ascending=False)
 
     st.write(f"**{len(daftar)} konten ditemukan**")
+    if not daftar.empty:
+        jumlah_gambar = int(daftar["Konten"].apply(
+            lambda value: isinstance(value, str) and value.startswith("data:image/")
+        ).sum())
+        st.caption(f"Gambar Excel terbaca: {jumlah_gambar} dari {len(daftar)} konten.")
 
     if daftar.empty:
         st.info("Belum ada konten yang sesuai dengan filter.")
@@ -586,11 +620,11 @@ elif menu == "Daftar Konten Instagram":
                     if isinstance(image_value, str) and image_value.startswith("data:image/") and "," in image_value:
                         try:
                             image_bytes = base64.b64decode(image_value.split(",", 1)[1])
-                            st.image(image_bytes, use_container_width=True)
+                            st.image(image_bytes, width=260)
                         except Exception:
                             st.info("Gambar tidak dapat ditampilkan.")
                     elif image_value:
-                        st.image(image_value, use_container_width=True)
+                        st.image(image_value, width=260)
                     else:
                         st.caption("Belum ada gambar konten.")
 
